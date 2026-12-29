@@ -17,7 +17,7 @@ input{background:var(--card);color:var(--fg);width:100%;margin:4px 0}
 .t img{width:100%;border-radius:8px;display:block;margin-bottom:6px}
 #bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 </style></head><body>
-<h1>Hörspielregal</h1>
+<h1>Hörspielregal <small style="font-size:14px">Version 4</small></h1>
 <div id="top"></div><p id="msg" role="status"></p><div id="grid"></div>
 <div id="bar" class="row"></div>
 <script>
@@ -125,9 +125,11 @@ function render(){
     el('button','Alle Alben des Interpreten',()=>addArtist(q.value)),
     el('button','Regal anzeigen',shelf),
     el('button','Sichern',()=>{box.value=JSON.stringify({cid:load('cid',''),tok,dev:load('dev',''),list});box.select()},'off'),
-    el('button','Wiederherstellen',()=>{const d=JSON.parse(box.value.trim());
-     if(d.cid)save('cid',d.cid);if(d.tok){tok=d.tok;save('tok',tok)}if(d.dev)save('dev',d.dev);
-     add(d.list||[]);render();say('Übernommen.')},'off')),box);
+    el('button','Wiederherstellen',()=>{let d;
+     try{d=JSON.parse(box.value.trim())}catch(e){return alert('Der Text ist unvollständig oder verändert ('+box.value.length+' Zeichen). Bitte neu kopieren.')}
+     if(!d.tok||!d.cid)return alert('Im Text fehlt die Anmeldung. Bitte am PC anmelden und erneut auf Sichern klicken.');
+     try{save('cid',d.cid);tok=d.tok;save('tok',tok);if(d.dev)save('dev',d.dev);add(d.list||[])}catch(e){return alert('Speichern nicht möglich. Ist Safari im privaten Modus?')}
+     render();alert('Übernommen.')},'off')),box);
  }
  top.append(row(...['',...names].map(n=>el('button',n||'Alle',()=>{filter=n;render()},n===filter?'':'off'))));
  bar.append(el('button','Pause',async()=>api('/me/player/pause?'+await device(),'PUT')),
