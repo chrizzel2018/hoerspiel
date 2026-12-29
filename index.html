@@ -12,13 +12,18 @@ button{background:var(--a);color:var(--on);font-weight:700}
 input{background:var(--card);color:var(--fg);width:100%;margin:4px 0}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .off{background:var(--card);color:var(--fg)}
+.now{background:var(--card);border-radius:12px;padding:12px;margin-bottom:12px}
+.now progress{width:100%}
+.now .off{background:var(--bg);color:var(--fg)}
+.now .ch{display:block;width:100%;text-align:left;margin-top:4px}
+.now .akt{background:var(--a);color:var(--on)}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
 .t{background:var(--card);color:var(--fg);padding:8px;font-size:15px}
 .t img{width:100%;border-radius:8px;display:block;margin-bottom:6px}
 #bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 </style></head><body>
-<h1>Hörspielregal <small style="font-size:14px">Version 5</small></h1>
-<div id="top"></div><p id="msg" role="status"></p><div id="grid"></div>
+<h1>Hörspielregal <small style="font-size:14px">Version 6</small></h1>
+<div id="np"></div><div id="top"></div><p id="msg" role="status"></p><div id="grid"></div>
 <div id="bar" class="row"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -66,6 +71,7 @@ async function play(a){
  await api('/me/player/shuffle?state=false&'+d,'PUT').catch(()=>{});
  await api('/me/player/repeat?state=off&'+d,'PUT').catch(()=>{});
  say('Läuft: '+a.name);
+ await show(a);setTimeout(poll,1500);
 }
 const slim=a=>({uri:a.uri,name:a.name,artist:a.artists[0].name,img:(a.images[1]||a.images[0]||{}).url||''});
 function add(items){
@@ -134,14 +140,52 @@ function render(){
  }
  top.append(row(...['',...names].map(n=>el('button',n||'Alle',()=>{filter=n;render()},n===filter?'':'off'))));
  bar.append(el('button','Pause',async()=>api('/me/player/pause?'+await device(),'PUT')),
-  el('button','Weiter',async()=>api('/me/player/play?'+await device(),'PUT')),
+  el('button','Abspielen',async()=>api('/me/player/play?'+await device(),'PUT')),
   el('button','Eltern',enter,'off'));
  shelf();
 }
+let np=null,cur=null,busy=false;
+const zeit=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+async function show(a){
+ if(np&&np.a.uri===a.uri)return;
+ let t=[],off=0,r;
+ do{r=await api('/albums/'+a.uri.split(':')[2]+'/tracks?market=DE&limit=50&offset='+off);t=t.concat(r.items);off+=50}while(r.next);
+ const box=el('div','',null,'now'),title=el('strong'),time=el('div'),bar=el('progress'),liste=el('div');
+ liste.hidden=true;
+ const kap=t.map((x,i)=>el('button',(i+1)+'. '+x.name+' ('+zeit(x.duration_ms)+')',async()=>{
+  await api('/me/player/play?'+await device(),'PUT',{context_uri:a.uri,offset:{uri:x.uri}});setTimeout(poll,1000)},'ch off'));
+ liste.append(...kap);
+ const skip=dir=>async()=>{await api('/me/player/'+dir+'?'+await device(),'POST');setTimeout(poll,1000)};
+ box.append(el('div',a.name),title,bar,time,row(el('button','Kapitel zurück',skip('previous')),el('button','Kapitel vor',skip('next')),
+  el('button','Alle Kapitel',()=>{liste.hidden=!liste.hidden},'off')),liste);
+ $('np').textContent='';$('np').append(box);
+ np={a,t,title,time,bar,kap};cur=null;
+}
+function draw(){
+ if(!np||!cur)return;
+ const ms=Math.min(cur.dur,cur.pos+(cur.on?Date.now()-cur.at:0));
+ np.bar.max=cur.dur;np.bar.value=ms;np.time.textContent=zeit(ms)+' von '+zeit(cur.dur);
+}
+async function poll(){
+ if(!tok||busy||document.hidden)return;
+ busy=true;
+ try{
+  const p=await api('/me/player?market=DE');
+  const a=p&&p.context&&list.find(x=>x.uri===p.context.uri);
+  if(a&&p.item){await show(a);
+   const i=np.t.findIndex(x=>x.uri===p.item.uri||x.name===p.item.name);
+   np.title.textContent=(i<0?'':'Kapitel '+(i+1)+' von '+np.t.length+': ')+p.item.name;
+   np.kap.forEach((k,n)=>k.classList.toggle('akt',n===i));
+   cur={pos:p.progress_ms,dur:p.item.duration_ms,on:p.is_playing,at:Date.now()};draw();
+  }else if(cur)cur.on=false;
+ }catch(e){}
+ busy=false;
+}
+setInterval(draw,1000);setInterval(poll,5000);
 (async()=>{
  const code=new URLSearchParams(location.search).get('code');
  if(code){history.replaceState(null,'',REDIR);parent=true;
   try{await token({grant_type:'authorization_code',code,redirect_uri:REDIR,code_verifier:load('ver','')})}catch(e){render();return say(e.message)}}
- render();
+ render();poll();
 })();
 </script></body></html>
