@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hörspielregal</title>
+<style>
+:root{--bg:#eef4ff;--fg:#17234d;--card:#fff;--a:#5b3fd1;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111936;--fg:#eef1ff;--card:#202b55;--a:#ffd34d;--on:#17234d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:18px ui-rounded,"SF Pro Rounded",system-ui,sans-serif;padding:16px 16px 110px}
+button,input{font:inherit;border:0;border-radius:12px;padding:12px 16px}
+button{background:var(--a);color:var(--on);font-weight:700}
+input{background:var(--card);color:var(--fg);width:100%;margin:4px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.off{background:var(--card);color:var(--fg)}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+.t{background:var(--card);color:var(--fg);padding:8px;font-size:15px}
+.t img{width:100%;border-radius:8px;display:block;margin-bottom:6px}
+#bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+</style></head><body>
+<h1>Hörspielregal</h1>
+<div id="top"></div><p id="msg" role="status"></p><div id="grid"></div>
+<div id="bar" class="row"></div>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+const REDIR=location.origin+location.pathname;
+let list=load('list',[]),tok=load('tok',null),parent=false,filter='';
+const say=t=>$('msg').textContent=t||'';
+const el=(tag,text,fn,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(fn)e.onclick=()=>Promise.resolve(fn()).catch(x=>say(x.message));if(cls)e.className=cls;return e};
+const field=ph=>{const i=el('input');i.placeholder=ph;return i};
+const row=(...c)=>{const d=el('div','',null,'row');d.append(...c);return d};
+
+async function token(body){
+ const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({client_id:load('cid',''),...body})});
+ const j=await r.json();
+ if(!r.ok)throw Error('Anmeldung fehlgeschlagen. Bitte im Elternmodus neu anmelden.');
+ tok={a:j.access_token,r:j.refresh_token||tok.r,exp:Date.now()+(j.expires_in-60)*1000};save('tok',tok);
+}
+async function login(){
+ const v=Array.from(crypto.getRandomValues(new Uint8Array(48)),b=>(b%36).toString(36)).join('');
+ save('ver',v);
+ const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));
+ const c=btoa(String.fromCharCode(...new Uint8Array(h))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+ location.href='https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:load('cid',''),response_type:'code',redirect_uri:REDIR,code_challenge_method:'S256',code_challenge:c,show_dialog:'true',scope:'user-read-playback-state user-modify-playback-state'});
+}
+async function api(path,method='GET',body){
+ if(!tok)throw Error('Noch nicht angemeldet.');
+ if(Date.now()>tok.exp)await token({grant_type:'refresh_token',refresh_token:tok.r});
+ const r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+tok.a},body:body&&JSON.stringify(body)});
+ if(!r.ok)throw Error(r.status==404?'Lautsprecher nicht gefunden. Sage: „Alexa, Spotify Connect“.':'Spotify-Fehler '+r.status);
+ const t=await r.text();
+ try{return JSON.parse(t)}catch(e){return null}
+}
+async function device(){
+ const want=load('dev','');
+ if(!want)throw Error('Bitte zuerst im Elternmodus den Lautsprecher wählen.');
+ const d=(await api('/me/player/devices')).devices.find(x=>x.name===want);
+ if(!d)throw Error(want+' ist nicht erreichbar. Sage: „Alexa, Spotify Connect“.');
+ return 'device_id='+d.id;
+}
+async function play(a){
+ say('Starte '+a.name+' …');
+ const d=await device();
+ await api('/me/player/play?'+d,'PUT',{context_uri:a.uri,offset:{position:0}});
+ await api('/me/player/shuffle?state=false&'+d,'PUT').catch(()=>{});
+ await api('/me/player/repeat?state=off&'+d,'PUT').catch(()=>{});
+ say('Läuft: '+a.name);
+}
+const slim=a=>({uri:a.uri,name:a.name,artist:a.artists[0].name,img:(a.images[1]||a.images[0]||{}).url||''});
+function add(items){
+ items.forEach(a=>{if(!list.some(x=>x.uri===a.uri))list.push(a)});
+ save('list',list);
+}
+function tile(a,fn,label){
+ const b=el('button','',fn,'t'),i=el('img');i.src=a.img;i.alt='';
+ b.append(i,el('div',a.name));if(label)b.append(el('strong',label));return b;
+}
+async function search(q,offset){
+ const r=await api('/search?type=album&market=DE&limit=10&offset='+offset+'&q='+encodeURIComponent(q));
+ if(!offset)$('grid').textContent='';
+ r.albums.items.filter(Boolean).forEach(x=>{const a=slim(x);const has=list.some(y=>y.uri===a.uri);
+  const t=tile(a,()=>{add([a]);t.lastChild.textContent='Freigegeben'},has?'Freigegeben':'Freigeben');$('grid').append(t)});
+ const old=$('more');if(old)old.remove();
+ if(r.albums.next){const m=el('button','Mehr laden',()=>search(q,offset+10));m.id='more';$('grid').append(m)}
+}
+async function addArtist(q){
+ const s=await api('/search?type=artist&market=DE&limit=1&q='+encodeURIComponent(q));
+ const art=s.artists.items[0];
+ if(!art)throw Error('Kein Interpret gefunden.');
+ if(!confirm('Alle Alben von „'+art.name+'“ freigeben?'))return;
+ let off=0,r;
+ do{r=await api('/artists/'+art.id+'/albums?include_groups=album,single&market=DE&limit=10&offset='+off);
+  add(r.items.map(slim));off+=10;say(off+' geladen …')}while(r.next);
+ render();say('Alben von '+art.name+' freigegeben.');
+}
+function shelf(){
+ $('grid').textContent='';
+ const shown=list.filter(a=>!filter||a.artist===filter).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
+ shown.forEach(a=>$('grid').append(parent?tile(a,()=>{list=list.filter(x=>x.uri!==a.uri);save('list',list);render()},'Entfernen'):tile(a,()=>play(a))));
+ if(!shown.length)say('Noch nichts im Regal. Im Elternmodus Hörspiele freigeben.');
+}
+function enter(){
+ const pin=load('pin','');
+ const p=prompt(pin?'Eltern-PIN':'Neue Eltern-PIN festlegen');
+ if(!p)return;
+ if(pin&&p!==pin)return say('Falsche PIN.');
+ save('pin',p);parent=true;render();
+}
+function render(){
+ say('');const top=$('top'),bar=$('bar');top.textContent='';bar.textContent='';
+ const names=[...new Set(list.map(a=>a.artist))].sort();
+ if(!names.includes(filter))filter='';
+ if(parent){
+  const cid=field('Spotify Client ID');cid.value=load('cid','');
+  const q=field('Titel oder Interpret suchen');
+  top.append(el('p','Redirect URI: '+REDIR),cid,
+   row(el('button',tok?'Neu anmelden':'Bei Spotify anmelden',()=>{save('cid',cid.value.trim());return login()}),
+    el('button','Lautsprecher wählen',async()=>{const d=(await api('/me/player/devices')).devices;
+     if(!d.length)throw Error('Kein Gerät sichtbar. Sage: „Alexa, Spotify Connect“.');
+     top.append(row(...d.map(x=>el('button',x.name,()=>{save('dev',x.name);say('Gewählt: '+x.name)},'off'))))}),
+    el('button','Kindermodus',()=>{parent=false;render()})),
+   q,row(el('button','Alben suchen',()=>search(q.value,0)),
+    el('button','Alle Alben des Interpreten',()=>addArtist(q.value)),
+    el('button','Regal anzeigen',shelf),
+    el('button','Sichern',()=>{prompt('Diesen Text kopieren und aufheben:',JSON.stringify(list))},'off'),
+    el('button','Wiederherstellen',()=>{const t=prompt('Gesicherten Text einfügen:');if(t){add(JSON.parse(t));render()}},'off')));
+ }
+ top.append(row(...['',...names].map(n=>el('button',n||'Alle',()=>{filter=n;render()},n===filter?'':'off'))));
+ bar.append(el('button','Pause',async()=>api('/me/player/pause?'+await device(),'PUT')),
+  el('button','Weiter',async()=>api('/me/player/play?'+await device(),'PUT')),
+  el('button','Eltern',enter,'off'));
+ shelf();
+}
+(async()=>{
+ const code=new URLSearchParams(location.search).get('code');
+ if(code){history.replaceState(null,'',REDIR);parent=true;
+  try{await token({grant_type:'authorization_code',code,redirect_uri:REDIR,code_verifier:load('ver','')})}catch(e){render();return say(e.message)}}
+ render();
+})();
+</script></body></html>
