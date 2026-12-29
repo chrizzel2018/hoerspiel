@@ -22,7 +22,7 @@ input{background:var(--card);color:var(--fg);width:100%;margin:4px 0}
 .t img{width:100%;border-radius:8px;display:block;margin-bottom:6px}
 #bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 </style></head><body>
-<h1>Hörspielregal <small style="font-size:14px">Version 6</small></h1>
+<h1>Hörspielregal <small style="font-size:14px">Version 8</small></h1>
 <div id="np"></div><div id="top"></div><p id="msg" role="status"></p><div id="grid"></div>
 <div id="bar" class="row"></div>
 <script>
@@ -47,7 +47,7 @@ async function login(){
  save('ver',v);
  const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));
  const c=btoa(String.fromCharCode(...new Uint8Array(h))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
- location.href='https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:load('cid',''),response_type:'code',redirect_uri:REDIR,code_challenge_method:'S256',code_challenge:c,show_dialog:'true',scope:'user-read-playback-state user-modify-playback-state'});
+ location.href='https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:load('cid',''),response_type:'code',redirect_uri:REDIR,code_challenge_method:'S256',code_challenge:c,show_dialog:'true',scope:'user-read-playback-state user-modify-playback-state playlist-read-private playlist-modify-private playlist-modify-public'});
 }
 async function api(path,method='GET',body){
  if(!tok)throw Error('Noch nicht angemeldet.');
@@ -100,6 +100,23 @@ async function addArtist(q){
   add(r.items.map(slim));off+=10;say(off+' geladen …')}while(r.next);
  render();say('Alben von '+art.name+' freigegeben.');
 }
+async function addPlaylist(q){
+ const m=q.match(/playlist[\/:]([A-Za-z0-9]+)/);
+ if(!m)throw Error('Bitte den Link der Playlist in das Suchfeld einfügen.');
+ const p=await api('/playlists/'+m[1]+'?market=DE');
+ add([{uri:'spotify:playlist:'+p.id,name:p.name,artist:'Playlists',img:((p.images||[])[0]||{}).url||''}]);
+ render();say('„'+p.name+'“ freigegeben.');
+}
+async function merken(){
+ const id=load('fav','');
+ if(!id)return alert('Noch keine Playlist festgelegt. Bitte die Eltern fragen.');
+ if(!cur||!cur.uri)return alert('Gerade läuft nichts.');
+ const uri=cur.uri,name=cur.name;let off=0,r;
+ do{r=await api('/playlists/'+id+'/items?limit=50&offset='+off);
+  if(r.items.some(x=>(x.item||x.track||{}).uri===uri))return alert('Das Lied ist schon in deiner Playlist.');off+=50}while(r.next);
+ await api('/playlists/'+id+'/items','POST',{uris:[uri]});
+ alert('„'+name+'“ ist jetzt in deiner Playlist.');
+}
 function shelf(){
  $('grid').textContent='';
  const shown=list.filter(a=>!filter||a.artist===filter).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
@@ -129,13 +146,16 @@ function render(){
     el('button','Kindermodus',()=>{parent=false;render()})),
    q,row(el('button','Alben suchen',()=>search(q.value,0)),
     el('button','Alle Alben des Interpreten',()=>addArtist(q.value)),
+    el('button','Playlist-Link freigeben',()=>addPlaylist(q.value)),
+    el('button','Als Kinderplaylist festlegen',async()=>{const m=q.value.match(/playlist[\/:]([A-Za-z0-9]+)/);
+     await addPlaylist(q.value);save('fav',m[1]);alert('Kinderplaylist festgelegt.')}),
     el('button','Regal anzeigen',shelf),
-    el('button','Sichern',()=>{box.value=btoa(encodeURIComponent(JSON.stringify({cid:load('cid',''),tok:tok&&{a:'',r:tok.r,exp:0},dev:load('dev',''),list})))+'#ENDE';box.select();alert('Code mit '+box.value.length+' Zeichen. Alles bis #ENDE kopieren.')},'off'),
+    el('button','Sichern',()=>{box.value=btoa(encodeURIComponent(JSON.stringify({cid:load('cid',''),tok:tok&&{a:'',r:tok.r,exp:0},dev:load('dev',''),fav:load('fav',''),list})))+'#ENDE';box.select();alert('Code mit '+box.value.length+' Zeichen. Alles bis #ENDE kopieren.')},'off'),
     el('button','Wiederherstellen',()=>{let d;
      const c=box.value.replace(/\s/g,'');
      try{if(!c.endsWith('#ENDE'))throw 0;d=JSON.parse(decodeURIComponent(atob(c.slice(0,-5))))}catch(e){return alert('Der Text ist unvollständig oder verändert ('+c.length+' Zeichen). Bitte neu kopieren.')}
      if(!d.tok||!d.cid)return alert('Im Text fehlt die Anmeldung. Bitte am PC anmelden und erneut auf Sichern klicken.');
-     try{save('cid',d.cid);tok=d.tok;save('tok',tok);if(d.dev)save('dev',d.dev);add(d.list||[])}catch(e){return alert('Speichern nicht möglich. Ist Safari im privaten Modus?')}
+     try{save('cid',d.cid);tok=d.tok;save('tok',tok);if(d.dev)save('dev',d.dev);if(d.fav)save('fav',d.fav);add(d.list||[])}catch(e){return alert('Speichern nicht möglich. Ist Safari im privaten Modus?')}
      render();alert('Übernommen.')},'off')),box);
  }
  top.append(row(...['',...names].map(n=>el('button',n||'Alle',()=>{filter=n;render()},n===filter?'':'off'))));
@@ -148,8 +168,9 @@ let np=null,cur=null,busy=false;
 const zeit=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
 async function show(a){
  if(np&&np.a.uri===a.uri)return;
- let t=[],off=0,r;
- do{r=await api('/albums/'+a.uri.split(':')[2]+'/tracks?market=DE&limit=50&offset='+off);t=t.concat(r.items);off+=50}while(r.next);
+ let t=[],off=0,r;const [,typ,id]=a.uri.split(':'),pl=typ==='playlist';
+ try{do{r=await api('/'+typ+'s/'+id+(pl?'/items':'/tracks')+'?market=DE&limit=50&offset='+off);
+  t=t.concat(r.items.map(x=>pl?x.item||x.track:x).filter(Boolean));off+=50}while(r.next)}catch(e){if(!pl)throw e}
  const box=el('div','',null,'now'),title=el('strong'),time=el('div'),bar=el('progress'),liste=el('div');
  liste.hidden=true;
  const kap=t.map((x,i)=>el('button',(i+1)+'. '+x.name+' ('+zeit(x.duration_ms)+')',async()=>{
@@ -157,6 +178,7 @@ async function show(a){
  liste.append(...kap);
  const skip=dir=>async()=>{await api('/me/player/'+dir+'?'+await device(),'POST');setTimeout(poll,1000)};
  box.append(el('div',a.name),title,bar,time,row(el('button','Kapitel zurück',skip('previous')),el('button','Kapitel vor',skip('next')),
+  el('button','Zu meiner Playlist',()=>merken().catch(e=>alert(e.message+' (Eventuell muss die Anmeldung erneuert werden.)'))),
   el('button','Alle Kapitel',()=>{liste.hidden=!liste.hidden},'off')),liste);
  $('np').textContent='';$('np').append(box);
  np={a,t,title,time,bar,kap};cur=null;
@@ -176,7 +198,7 @@ async function poll(){
    const i=np.t.findIndex(x=>x.uri===p.item.uri||x.name===p.item.name);
    np.title.textContent=(i<0?'':'Kapitel '+(i+1)+' von '+np.t.length+': ')+p.item.name;
    np.kap.forEach((k,n)=>k.classList.toggle('akt',n===i));
-   cur={pos:p.progress_ms,dur:p.item.duration_ms,on:p.is_playing,at:Date.now()};draw();
+   cur={uri:p.item.uri,name:p.item.name,pos:p.progress_ms,dur:p.item.duration_ms,on:p.is_playing,at:Date.now()};draw();
   }else if(cur)cur.on=false;
  }catch(e){}
  busy=false;
