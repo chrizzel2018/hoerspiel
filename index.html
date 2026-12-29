@@ -17,7 +17,7 @@ input{background:var(--card);color:var(--fg);width:100%;margin:4px 0}
 .t img{width:100%;border-radius:8px;display:block;margin-bottom:6px}
 #bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 </style></head><body>
-<h1>Hörspielregal <small style="font-size:14px">Version 4</small></h1>
+<h1>Hörspielregal <small style="font-size:14px">Version 5</small></h1>
 <div id="top"></div><p id="msg" role="status"></p><div id="grid"></div>
 <div id="bar" class="row"></div>
 <script>
@@ -124,9 +124,10 @@ function render(){
    q,row(el('button','Alben suchen',()=>search(q.value,0)),
     el('button','Alle Alben des Interpreten',()=>addArtist(q.value)),
     el('button','Regal anzeigen',shelf),
-    el('button','Sichern',()=>{box.value=JSON.stringify({cid:load('cid',''),tok,dev:load('dev',''),list});box.select()},'off'),
+    el('button','Sichern',()=>{box.value=btoa(encodeURIComponent(JSON.stringify({cid:load('cid',''),tok:tok&&{a:'',r:tok.r,exp:0},dev:load('dev',''),list})))+'#ENDE';box.select();alert('Code mit '+box.value.length+' Zeichen. Alles bis #ENDE kopieren.')},'off'),
     el('button','Wiederherstellen',()=>{let d;
-     try{d=JSON.parse(box.value.trim())}catch(e){return alert('Der Text ist unvollständig oder verändert ('+box.value.length+' Zeichen). Bitte neu kopieren.')}
+     const c=box.value.replace(/\s/g,'');
+     try{if(!c.endsWith('#ENDE'))throw 0;d=JSON.parse(decodeURIComponent(atob(c.slice(0,-5))))}catch(e){return alert('Der Text ist unvollständig oder verändert ('+c.length+' Zeichen). Bitte neu kopieren.')}
      if(!d.tok||!d.cid)return alert('Im Text fehlt die Anmeldung. Bitte am PC anmelden und erneut auf Sichern klicken.');
      try{save('cid',d.cid);tok=d.tok;save('tok',tok);if(d.dev)save('dev',d.dev);add(d.list||[])}catch(e){return alert('Speichern nicht möglich. Ist Safari im privaten Modus?')}
      render();alert('Übernommen.')},'off')),box);
