@@ -114,6 +114,7 @@ function render(){
  if(parent){
   const cid=field('Spotify Client ID');cid.value=load('cid','');
   const q=field('Titel oder Interpret suchen');
+  const box=el('textarea');box.rows=4;box.style.width='100%';box.placeholder='Feld für Sichern und Wiederherstellen';
   top.append(el('p','Redirect URI: '+REDIR),cid,
    row(el('button',tok?'Neu anmelden':'Bei Spotify anmelden',()=>{save('cid',cid.value.trim());return login()}),
     el('button','Lautsprecher wählen',async()=>{const d=(await api('/me/player/devices')).devices;
@@ -123,8 +124,10 @@ function render(){
    q,row(el('button','Alben suchen',()=>search(q.value,0)),
     el('button','Alle Alben des Interpreten',()=>addArtist(q.value)),
     el('button','Regal anzeigen',shelf),
-    el('button','Sichern',()=>{prompt('Diesen Text kopieren und aufheben:',JSON.stringify(list))},'off'),
-    el('button','Wiederherstellen',()=>{const t=prompt('Gesicherten Text einfügen:');if(t){add(JSON.parse(t));render()}},'off')));
+    el('button','Sichern',()=>{box.value=JSON.stringify({cid:load('cid',''),tok,dev:load('dev',''),list});box.select()},'off'),
+    el('button','Wiederherstellen',()=>{const d=JSON.parse(box.value.trim());
+     if(d.cid)save('cid',d.cid);if(d.tok){tok=d.tok;save('tok',tok)}if(d.dev)save('dev',d.dev);
+     add(d.list||[]);render();say('Übernommen.')},'off')),box);
  }
  top.append(row(...['',...names].map(n=>el('button',n||'Alle',()=>{filter=n;render()},n===filter?'':'off'))));
  bar.append(el('button','Pause',async()=>api('/me/player/pause?'+await device(),'PUT')),
